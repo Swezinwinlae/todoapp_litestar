@@ -18,14 +18,14 @@ export async function addTodo(data: NewTodo): Promise<Todo> {
 }
 
 // Update one todo
-export async function updateTodo(id: number, data: UpdateTodo): Promise<Todo> {
-  const response = await api.patch(`/todos/${id}`, data);
+export async function updateTodo(todo_id: number, data: UpdateTodo): Promise<Todo> {
+  const response = await api.patch(`/todos/${todo_id}`, data);
   return response.data;
 }
 
 // Delete one todo
-export async function deleteTodo(id: number): Promise<void> {
-  await api.delete(`/todos/${id}`);
+export async function deleteTodo(todo_id: number): Promise<void> {
+  await api.delete(`/todos/${todo_id}`);
 }
 
 // Delete todos by filter status

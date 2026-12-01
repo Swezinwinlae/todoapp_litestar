@@ -1,13 +1,22 @@
+from uuid import UUID
 from pydantic import BaseModel
+from .models import PriorityEnum
 
 class TodoSchema(BaseModel):
+    id: UUID
+    title: str
+    description: str | None
+    completed: bool
+    priority: PriorityEnum
+
+class TodoCreateSchema(BaseModel):
     title: str
     description: str | None = None
     completed: bool = False
-    priority: str = "Medium"
+    priority: PriorityEnum = PriorityEnum.MEDIUM
 
-class UpdateTodoSchema(BaseModel):
+class TodoUpdateSchema(BaseModel):
     title: str | None = None
     description: str | None = None
     completed: bool | None = None
-    priority: str | None = None
+    priority: PriorityEnum | None = None

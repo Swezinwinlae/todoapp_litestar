@@ -1,140 +1,89 @@
-
-from app.database import Base, engine, async_session
-from litestar import Litestar, Controller, get, post, patch, delete
-from litestar.exceptions import NotFoundException
+from uuid import UUID
+from advanced_alchemy import service
+from advanced_alchemy.exceptions import NotFoundError
+from advanced_alchemy.extensions.litestar import (
+    SQLAlchemyAsyncConfig,
+    SQLAlchemyPlugin,
+    providers,
+)
+from litestar import Controller, Litestar, Request, Response, delete, get, patch, post
 from litestar.config.cors import CORSConfig
-from sqlalchemy import select, delete as sql_delete
-from app.models import Todo
-from app.schemas import TodoSchema, UpdateTodoSchema
+from typing import Literal
+
+import app.models as m
+from app.database import DATABASE_URL
+from app.schemas import TodoSchema, TodoCreateSchema, TodoUpdateSchema
+from app.services import TodoService
+from app.repository import ToDoRepo
+
+sqlalchemy_config = SQLAlchemyAsyncConfig(
+    connection_string=DATABASE_URL,
+    create_all=True,
+)
 
 cors_config = CORSConfig(
     allow_origins=["http://localhost:5173"],
     allow_methods=["*"],
-    allow_headers=["*"]
+    allow_headers=["*"],
 )
 
-# Create database tables
-async def create_tables():
-    async with engine.begin() as connection:
-        await connection.run_sync(Base.metadata.create_all)
+
+def not_found_handler(_: Request, exc: NotFoundError) -> Response:
+    return Response({"detail": str(exc)}, status_code=404)
+
 
 class TodoController(Controller):
     path = "/todos"
+    dependencies = providers.create_service_dependencies(
+        TodoService,
+        key="todo_service",
+    )
 
-    # Get all todos
     @get()
-    async def get_todos(self) -> list[dict]:
-        async with async_session() as session:
-            result = await session.execute(
-                select(Todo).order_by(Todo.id)
-            )
-            todos = result.scalars().all() #
+    async def get_todos(self, todo_service: TodoService) -> list[m.TodoModel]:
+        return list(await todo_service.list())
 
-            return [
-                {
-                    "id": todo.id,
-                    "title": todo.title,
-                    "description": todo.description,
-                    "completed": todo.completed,
-                    "priority": todo.priority,
-                }
-                for todo in todos
-            ]
-
-    # Add a new todo
     @post()
-    async def add_todo(self, data: TodoSchema) -> dict:
-        async with async_session() as session:
-            new_todo = Todo(**data.model_dump())
+    async def add_todo(
+        self, todo_service: TodoService, data: TodoCreateSchema
+    ) -> m.TodoModel:
+        return await todo_service.create(data.model_dump(), auto_commit=True)
 
-            session.add(new_todo)
-            await session.commit()
-            await session.refresh(new_todo)
-
-            return {
-                "id": new_todo.id,
-                "title": new_todo.title,
-                "description": new_todo.description,
-                "completed": new_todo.completed,
-                "priority": new_todo.priority,
-            }
-
-    # Update a todo
-    @patch("/{todo_id:int}")
+    @patch("/{todo_id: uuid}")
     async def update_todo(
-        self,
-        todo_id: int,
-        data: UpdateTodoSchema,
-    ) -> dict:
-        async with async_session() as session:
-            todo = await session.get(Todo, todo_id)
+        self, todo_service: TodoService, todo_id: UUID, data: TodoUpdateSchema
+    ) -> m.TodoModel:
+        todo = await todo_service.get(todo_id) 
+        for key, value in data.model_dump(exclude_unset=True).items():
+            setattr(todo, key, value)
+        return await todo_service.update(todo, auto_commit=True)
 
-            if todo is None:
-                raise NotFoundException("Todo not found")
-
-            update_data = data.model_dump(exclude_unset=True)
-
-            for key, value in update_data.items():
-                setattr(todo, key, value)
-
-            await session.commit()
-            await session.refresh(todo)
-
-            return {
-                "id": todo.id,
-                "title": todo.title,
-                "description": todo.description,
-                "completed": todo.completed,
-                "priority": todo.priority,
-            }
-
-    # Delete todos by status
     @delete(status_code=200)
     async def delete_todos_by_status(
         self,
-        status: str = "all",
-    ) -> dict:
-        async with async_session() as session:
-            query = sql_delete(Todo)
+        todo_service: TodoService,
+        status: Literal["all", "completed", "active"] = "all",
+    ) -> dict[str, str]:
+        filters = {
+            "all": {},
+            "completed": {"completed": True},
+            "active": {"completed": False},
+        }[status]
+        todos = await todo_service.list(**filters)
+        if todos:
+            await todo_service.delete_many([t.id for t in todos], auto_commit=True)
+        return {"message": f"Deleted {len(todos)} todo(s) successfully"}
 
-            if status.lower() == "completed":
-                query = query.where(Todo.completed.is_(True))
-
-            elif status.lower() == "active":
-                query = query.where(Todo.completed.is_(False))
-
-            elif status.lower() != "all":
-                return {"message": "Invalid status"}
-
-            result = await session.execute(query)
-            await session.commit()
-
-            return {
-                "message": f"Deleted {result.rowcount} todo(s) successfully"
-            }
-
-    # Delete one todo by ID
-    @delete("/{todo_id:int}", status_code=200)
-    async def delete_todo(self, todo_id: int) -> dict:
-        async with async_session() as session:
-            todo = await session.get(Todo, todo_id)
-
-            if todo is None:
-                raise NotFoundException("Todo not found")
-
-            await session.delete(todo)
-            await session.commit()
-
-            return {"message": "Todo deleted successfully"}
-
-
-cors_config = CORSConfig(
-    allow_origins=["http://localhost:5173"]
-)
-
+    @delete("/{todo_id: uuid}", status_code=200)
+    async def delete_todo(
+        self, todo_service: TodoService, todo_id: UUID
+    ) -> dict[str, str]:
+        await todo_service.delete(todo_id, auto_commit=True)
+        return {"message": "Todo deleted successfully"}
 
 app = Litestar(
     route_handlers=[TodoController],
-    on_startup=[create_tables],
+    plugins=[SQLAlchemyPlugin(config=sqlalchemy_config)],
     cors_config=cors_config,
+    exception_handlers={NotFoundError: not_found_handler},
 )

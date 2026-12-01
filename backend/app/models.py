@@ -1,17 +1,20 @@
-from sqlalchemy import String, Integer, Boolean, Enum
+import enum
+from advanced_alchemy.extensions.litestar import base
+from advanced_alchemy.base import UUIDAuditBase
+from sqlalchemy import String
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.database import Base
 
-class Todo(Base):
+class PriorityEnum(str, enum.Enum):
+    HIGH = "High"
+    MEDIUM = "Medium"
+    LOW = "Low"
+
+
+class TodoModel(UUIDAuditBase):
     __tablename__ = "todos"
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    title: Mapped[str] = mapped_column(String(100), nullable=False)
-    description: Mapped[str | None] = mapped_column(String(200), nullable=True)
-    completed: Mapped[bool] = mapped_column(Boolean, default=False)
-    priority: Mapped[str] = mapped_column(
-        Enum("High", "Medium", "Low", name="todo_priority"),
-        default="Medium",
-        nullable=False
-    )
+    title: Mapped[str] = mapped_column(String(100))
+    description: Mapped[str | None] = mapped_column(String(200))
+    completed: Mapped[bool] = mapped_column(default=False)
+    priority: Mapped[PriorityEnum] = mapped_column(default=PriorityEnum.MEDIUM)
